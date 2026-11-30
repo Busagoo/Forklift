@@ -1,0 +1,584 @@
+// ==============================================================================
+// PRISMA SCHEMA - SISTEMA GMAO & SEGURIDAD OPERATIVA PARA AUTOELEVADORES
+// Preparado para Producción con Base de Datos Relacional Completa
+// Integra: 
+// 1. Checklist Real de la Empresa (23 Puntos Operativos)
+// 2. Normativa Argentina Res. SRT 960/2015 & IRAM 8411 / 8412-1
+// 3. Sistema GMAO / ERP de Taller, Preventivos por Horómetro y Repuestos
+// ==============================================================================
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+// ------------------------------------------------------------------------------
+// ENUMS DE DOMINIO INDUSTRIAL Y OPERATIVO
+// ------------------------------------------------------------------------------
+
+enum MachineFuelType {
+  ELECTRICO
+  COMBUSTION_GLP
+  DIESEL
+}
+
+enum MastType {
+  DUPLEX
+  TRIPLEX
+  CUADRUPLEX
+  ESTANDAR
+}
+
+enum MachineStatus {
+  OPERATIVO
+  EN_REPARACION
+  BLOQUEADO_LOTO // Inmovilizado por Tarjeta "Fuera de Servicio" (SRT 960)
+  INACTIVO
+}
+
+enum WorkOrderType {
+  PREVENTIVO
+  CORRECTIVO
+  AUXILIO_URGENTE
+  REVISION_LOTO // Liberación técnica post-bloqueo
+}
+
+enum WorkOrderPriority {
+  BAJA
+  MEDIA
+  ALTA
+  URGENTE_MAQUINA_PARADA
+}
+
+enum WorkOrderStatus {
+  PENDIENTE
+  ASIGNADA
+  EN_CURSO
+  FINALIZADA
+  CANCELADA
+}
+
+enum PartCategory {
+  FILTRO
+  FLUIDO
+  HIDRAULICA
+  ELECTRICO
+  TRACCION
+  FRENOS
+  BATERIA
+}
+
+enum CompanyPlan {
+  STARTER
+  PROFESSIONAL
+  ENTERPRISE
+}
+
+enum UserRole {
+  SUPERADMIN
+  ADMIN
+  COORDINADOR_TALLER
+  TECNICO_MECANICO
+  OPERADOR_PLANTA
+}
+
+enum ShiftType {
+  TURNO_06_A_14 // Mañana
+  TURNO_14_A_22 // Tarde
+  TURNO_22_A_06 // Noche
+  TURNO_ESPECIAL
+}
+
+enum ChecklistFrequency {
+  DIARIO_POR_TURNO
+  SEMANAL_SABADO
+}
+
+enum ChecklistInputType {
+  NIVEL_5_PUNTOS     // Bajo, Min, Med, Max, Alto
+  ESTADO_3_PUNTOS    // Roto, Deter., Norm.
+  PERDIDAS_2_PUNTOS  // Con Pérdidas, Sin Pérdidas
+  PRESION_NEUMATICO  // Desinf., Norm., S/Infl. (95-105 PSI)
+  FILTRO_AIRE_DUAL   // Prim. Si/No, Sec. Si/No
+  CORREA_VENTILADOR  // Roto, Deter., Norm., Floja
+  MATAFUEGO_CARGA    // Carga Max, Carga Media, Sin Carga
+  UNAS_HORQUILLAS    // Si, No, Fisurado, Normal
+  BINARIO_SI_NO      // Si, No
+}
+
+enum CheckSeverity {
+  CRITICAL_LOTO  // Falla crítica: Inmovilización inmediata y LOTO
+  MAJOR_WARNING  // Falla importante: Alerta y seguimiento de taller
+  OPERATIONAL    // Control operativo estándar
+}
+
+enum ReadingSource {
+  CHECKLIST_DIARIO_OPERADOR
+  MANUAL_TECNICO
+  ORDEN_TRABAJO
+  TELEMETRIA_IOT
+  AJUSTE_ADMIN
+}
+
+enum LotoStatus {
+  ACTIVO_INMOVILIZADO
+  EN_REPARACION
+  LIBERADO_APROBADO
+}
+
+enum SubscriptionStatus {
+  UNPAID
+  TRIALING
+  ACTIVE
+  PAST_DUE
+  CANCELED
+}
+
+enum BillingProvider {
+  MERCADOPAGO
+  STRIPE
+  MANUAL_TRANSFER
+}
+
+// ------------------------------------------------------------------------------
+// MODELOS PRINCIPALES DEL SISTEMA (MULTI-TENANT SAAS)
+// ------------------------------------------------------------------------------
+
+model Company {
+  id                     String             @id @default(uuid())
+  legalName              String             // Razón Social (ej. "Transportes Andreani S.A.")
+  cuit                   String             @unique
+  slug                   String             @unique // ej. "andreani", "quilmes"
+  address                String?
+  contactEmail           String
+  contactPhone           String?
+  logoUrl                String?
+  plan                   CompanyPlan        @default(PROFESSIONAL)
+  subscriptionStatus     SubscriptionStatus @default(UNPAID)
+  billingProvider        BillingProvider?
+  subscriptionExpiresAt  DateTime?
+  externalSubscriptionId String?
+  maxMachines            Int                @default(25)
+  maxUsers               Int                @default(60)
+  active                 Boolean            @default(true)
+  
+  // Parámetros operativos
+  shiftPattern           String             @default("THREE_SHIFTS") // 06-14, 14-22, 22-06
+  alertEmails            String[]           // Correos que reciben alertas críticas LOTO
+  lotoAutoTrigger        Boolean            @default(true)
+  
+  createdAt              DateTime           @default(now())
+  updatedAt              DateTime           @updatedAt
+
+  // Relaciones multi-tenant
+  users                  User[]
+  machines               Machine[]
+  clients                Client[]
+  checklists             ChecklistSubmission[]
+  workOrders             WorkOrder[]
+  parts                  Part[]
+  payments               PaymentTransaction[]
+
+  @@index([slug])
+  @@index([cuit])
+  @@index([subscriptionStatus])
+}
+
+model User {
+  id                  String            @id @default(uuid())
+  companyId           String?           // Tenant al que pertenece (null para SuperAdmin de plataforma)
+  name                String
+  email               String            @unique
+  role                UserRole          @default(OPERADOR_PLANTA)
+  jobTitle            String?           // Puesto en la empresa (ej. "Operador Turno Mañana")
+  dni                 String?
+  phone               String?
+  active              Boolean           @default(true)
+  passwordHash        String?
+  googleId            String?           @unique
+  invitedByUserId     String?
+  mustChangePassword  Boolean           @default(true)
+  passwordChangeCount Int               @default(0) // 0 = Clave inicial del jefe; 1 = Cambiada por el usuario (máx 1)
+  passwordChangedAt   DateTime?
+  avatarUrl           String?
+  createdAt           DateTime          @default(now())
+  updatedAt           DateTime          @updatedAt
+
+  company             Company?          @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  // Perfil del operador habilitado bajo SRT 960/15
+  operatorProfile     OperatorProfile?
+
+  // Relaciones
+  assignedWorkOrders  WorkOrder[]       @relation("TechnicianWorkOrders")
+  registeredHourLogs  MachineHourLog[]  @relation("RegisteredByLogs")
+  checklistsSubmitted ChecklistSubmission[] @relation("OperatorSubmissions")
+  lotoRecordsReleased LockoutTagoutRecord[] @relation("LotoReleaseTechnician")
+
+  @@index([role])
+  @@index([email])
+}
+
+model OperatorProfile {
+  id                     String    @id @default(uuid())
+  userId                 String    @unique
+  dni                    String    @unique
+  credentialNumber       String    // Número de credencial habilitada (Art. 6)
+  credentialExpiresAt    DateTime  // Vigencia de credencial
+  medicalClearanceDate   DateTime  // Examen psicofísico anual (Art. 7)
+  medicalClearanceValid  Boolean   @default(true)
+  trainingLastDate       DateTime  // Capacitación 10 hs / actualización anual (Art. 8-10)
+  trainingHours          Int       @default(10)
+  equipmentClasses       String    // Clases autorizadas (ej. "CLASE 1, CLASE 4, CLASE 5")
+  employerCuit           String
+  employerName           String
+  createdAt              DateTime  @default(now())
+  updatedAt              DateTime  @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([dni])
+}
+
+model Client {
+  id           String    @id @default(uuid())
+  companyId    String    // Tenant al que pertenece esta sede/cliente
+  name         String
+  cuit         String    // CUIT de la empresa cliente (Quilmes, Arcor, Andreani, etc.)
+  address      String
+  contactName  String
+  contactPhone String
+  contactEmail String
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  company      Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  machines     Machine[]
+
+  @@unique([companyId, cuit])
+  @@index([companyId])
+  @@index([name])
+}
+
+model Machine {
+  id             String          @id @default(uuid())
+  companyId      String          // Tenant al que pertenece el autoelevador
+  qrCodeToken    String          @unique @default(uuid()) // Token de escaneo rápido de QR
+  serialNumber   String          // N° de chasis / fabricante
+  internalCode   String          // Código interno de flota (ej. "HYSTER Nº 8", "AE-014")
+  brand          String          // Hyster, Toyota, Linde, Yale, Crown
+  model          String          // H50FT, 8FGU25, E20P
+  type           MachineFuelType
+  mastType       MastType        @default(TRIPLEX)
+  capacityKg     Int             // Capacidad de carga nominal en kg
+  currentHours   Float           @default(0.0) // Horómetro acumulado actual
+  status         MachineStatus   @default(OPERATIVO)
+  clientId       String
+  locationPlant  String?         // Nave, depósito o sector específico dentro de planta
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+
+  // Relaciones
+  company              Company               @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  client               Client                @relation(fields: [clientId], references: [id], onDelete: Restrict)
+  maintenancePlans     MaintenancePlan[]
+  workOrders           WorkOrder[]
+  hourLogs             MachineHourLog[]
+  checklistSubmissions ChecklistSubmission[]
+  lotoRecords          LockoutTagoutRecord[]
+
+  @@unique([companyId, internalCode])
+  @@index([companyId])
+  @@index([clientId])
+  @@index([status])
+  @@index([currentHours])
+  @@index([internalCode])
+}
+
+// ------------------------------------------------------------------------------
+// CATÁLOGO MAESTRO DEL CHECKLIST DE LA EMPRESA (23 PUNTOS)
+// ------------------------------------------------------------------------------
+
+model CompanyChecklistTemplateItem {
+  id              Int                @id // 1 al 23 según la planilla de la empresa
+  code            String             @unique // ej: "CHK-01-ACEITE-HID", "CHK-10-MASTIL-CARRO"
+  title           String             // Título exacto del punto (ej. "Nivel de Aceite Sistema Hidraulico")
+  description     String?            // Notas técnicas o criterios de rechazo
+  category        String             // "FLUIDOS", "MECANICA_MASTIL", "SEGURIDAD", "SEMANAL_SABADO"
+  frequency       ChecklistFrequency @default(DIARIO_POR_TURNO)
+  inputType       ChecklistInputType
+  defaultOptions  String             // JSON string con las opciones permitidas
+  criticality     CheckSeverity      @default(OPERATIONAL)
+  srtNormativeRef String?            // ej. "Res. SRT 960/15 Art. 16.b / IRAM 8411"
+  displayOrder    Int                @default(1)
+  isActive        Boolean            @default(true)
+
+  submissionItems ChecklistSubmissionItem[]
+
+  @@index([frequency])
+  @@index([criticality])
+}
+
+// ------------------------------------------------------------------------------
+// REGISTRO DE INSPECCIÓN DIARIA / PLANILLA DE TURNO
+// ------------------------------------------------------------------------------
+
+model ChecklistSubmission {
+  id                 String             @id @default(uuid())
+  companyId          String             // Tenant al que pertenece esta planilla
+  sheetNumber        Int                @unique @default(autoincrement()) // Legajo correlativo de planilla
+  machineId          String
+  operatorId         String
+  shift              ShiftType          @default(TURNO_06_A_14)
+  inspectionDate     DateTime           @default(now())
+  
+  // Horómetro y Combustible
+  initialHorometer   Float              // Horómetro Inicial al recibir turno
+  finalHorometer     Float?             // Horómetro Final al entregar turno
+  deltaHours         Float?             // Horas netas de uso en el turno
+  fuelAddedLiters    Float?             @default(0.0) // "Agregado de Combustible"
+
+  // Estado y Conformidad
+  hasCriticalFailure Boolean            @default(false)
+  isLockedOut        Boolean            @default(false) // Si disparó LOTO "Fuera de Servicio"
+  observations       String?            // Novedades (ej. "Carro desplazador no funciona")
+  
+  // Firmas de conformidad
+  operatorSignature  String?            // Firma digital táctil
+  operatorClarification String?         // Aclaración (ej. "Layes Diego")
+  supervisorSignature String?          // Firma del Jefe de Turno / Seguridad
+  supervisorName     String?
+
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+
+  // Relaciones
+  company            Company            @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  machine            Machine            @relation(fields: [machineId], references: [id], onDelete: Restrict)
+  operator           User               @relation("OperatorSubmissions", fields: [operatorId], references: [id], onDelete: Restrict)
+  items              ChecklistSubmissionItem[]
+  lotoRecord         LockoutTagoutRecord?
+  hourLogs           MachineHourLog[]
+
+  @@index([machineId])
+  @@index([operatorId])
+  @@index([inspectionDate])
+  @@index([shift])
+}
+
+model ChecklistSubmissionItem {
+  id             String                       @id @default(uuid())
+  submissionId   String
+  templateItemId Int
+  selectedValue  String                       // Valor marcado (ej: "Max", "Roto", "Con Pérdidas", "Fisurado")
+  isConforming   Boolean                      @default(true)
+  observation    String?                      // Detalle si está roto o con pérdida
+  photoUrl       String?
+
+  submission     ChecklistSubmission          @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+  templateItem   CompanyChecklistTemplateItem @relation(fields: [templateItemId], references: [id], onDelete: Restrict)
+
+  @@unique([submissionId, templateItemId])
+  @@index([submissionId])
+  @@index([templateItemId])
+}
+
+// ------------------------------------------------------------------------------
+// BLOQUEO Y TARJETEO (LOCKOUT / TAGOUT - LOTO / "FUERA DE SERVICIO")
+// ------------------------------------------------------------------------------
+
+model LockoutTagoutRecord {
+  id                    String              @id @default(uuid())
+  tagNumber             String              @unique // ej. "TAG-SRT-8841"
+  machineId             String
+  submissionId          String?             @unique
+  triggeredByCheckItem  String              // Punto que disparó la inmovilización
+  reason                String              // ej. "Falla en carro desplazador / Fuga hidráulica"
+  status                LotoStatus          @default(ACTIVO_INMOVILIZADO)
+  
+  // Protocolo físico de seguridad
+  keyRemoved            Boolean             @default(true)
+  keyDepositedAt        String              @default("Higiene y Seguridad / Taller")
+  physicalTagPlaced     Boolean             @default(true)
+  
+  // Liberación técnica escrita (Art. 19 Res. SRT 960/15)
+  releasedByTechnicianId String?
+  releaseNotes          String?
+  releaseSignatureUrl   String?
+  releasedAt            DateTime?
+
+  // OT generada en taller
+  workOrderId           String?             @unique
+
+  createdAt             DateTime            @default(now())
+  updatedAt             DateTime            @updatedAt
+
+  // Relaciones
+  machine               Machine             @relation(fields: [machineId], references: [id], onDelete: Restrict)
+  submission            ChecklistSubmission? @relation(fields: [submissionId], references: [id], onDelete: SetNull)
+  releasedBy            User?               @relation("LotoReleaseTechnician", fields: [releasedByTechnicianId], references: [id], onDelete: SetNull)
+  workOrder             WorkOrder?          @relation(fields: [workOrderId], references: [id], onDelete: SetNull)
+
+  @@index([machineId])
+  @@index([status])
+}
+
+// ------------------------------------------------------------------------------
+// MÓDULO GMAO: MANTENIMIENTO PREVENTIVO Y HORÓMETROS
+// ------------------------------------------------------------------------------
+
+model MaintenancePlan {
+  id               String   @id @default(uuid())
+  machineId        String
+  intervalHours    Int      // 250, 500, 1000, 2000 hs
+  name             String   // ej. "Service Preventivo 250 hs"
+  description      String?
+  lastServiceHours Float    @default(0.0)
+  nextDueHours     Float    // lastServiceHours + intervalHours
+  toleranceHours   Float    @default(30.0) // Umbral alerta preventiva (30 hs antes)
+  isActive         Boolean  @default(true)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  machine Machine @relation(fields: [machineId], references: [id], onDelete: Cascade)
+
+  @@index([machineId])
+  @@index([nextDueHours])
+  @@index([isActive])
+}
+
+model MachineHourLog {
+  id                   String               @id @default(uuid())
+  machineId            String
+  recordedHours        Float
+  previousHours        Float
+  deltaHours           Float
+  source               ReadingSource        @default(CHECKLIST_DIARIO_OPERADOR)
+  checklistSubmissionId String?
+  workOrderId          String?
+  notes                String?
+  registeredByUserId   String
+  createdAt            DateTime             @default(now())
+
+  machine              Machine              @relation(fields: [machineId], references: [id], onDelete: Cascade)
+  checklistSubmission  ChecklistSubmission? @relation(fields: [checklistSubmissionId], references: [id], onDelete: SetNull)
+  workOrder            WorkOrder?           @relation(fields: [workOrderId], references: [id], onDelete: SetNull)
+  registeredBy         User                 @relation("RegisteredByLogs", fields: [registeredByUserId], references: [id], onDelete: Restrict)
+
+  @@index([machineId, createdAt])
+}
+
+model WorkOrder {
+  id              String            @id @default(uuid())
+  companyId       String            // Tenant al que pertenece esta OT
+  otNumber        Int               @unique @default(autoincrement()) // Legajo visible: #1001, #1002
+  machineId       String
+  technicianId    String?
+  type            WorkOrderType     @default(PREVENTIVO)
+  priority        WorkOrderPriority @default(MEDIA)
+  status          WorkOrderStatus   @default(PENDIENTE)
+  
+  reportedIssue   String?           // Motivo o problema reportado
+  rootCause       String?           // Diagnóstico de causa raíz
+  hoursAtService  Float             // Horómetro asentado en el service
+  
+  // Conformidad y Cierre en Planta
+  signatureUrl    String?           // Data URL base64 o URL storage
+  signedByName    String?           // Nombre del responsable de planta
+  signedByDni     String?           // DNI o legajo
+  signedAt        DateTime?
+  
+  createdAt       DateTime          @default(now())
+  startedAt       DateTime?
+  completedAt     DateTime?
+  updatedAt       DateTime          @updatedAt
+
+  // Relaciones
+  company         Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  machine         Machine           @relation(fields: [machineId], references: [id], onDelete: Restrict)
+  technician      User?             @relation("TechnicianWorkOrders", fields: [technicianId], references: [id], onDelete: SetNull)
+  partsUsed       WorkOrderPart[]
+  hourLogs        MachineHourLog[]
+  lotoRecord      LockoutTagoutRecord?
+
+  @@index([companyId])
+  @@index([machineId])
+  @@index([technicianId])
+  @@index([status])
+  @@index([type])
+  @@index([createdAt])
+}
+
+model Part {
+  id            String          @id @default(uuid())
+  companyId     String          // Tenant al que pertenece el repuesto
+  sku           String          // FLT-ACE-01, MNG-HID-38
+  name          String          // Filtro de Aceite Motor, Manguera Hidráulica
+  category      PartCategory
+  stockQuantity Int             @default(0)
+  minStockAlert Int             @default(5)
+  unitCost      Decimal         @db.Decimal(10, 2)
+  location      String?         // Depósito Central, Rack A-02
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @updatedAt
+
+  company        Company         @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  workOrderParts WorkOrderPart[]
+
+  @@unique([companyId, sku])
+  @@index([companyId])
+  @@index([sku])
+  @@index([category])
+}
+
+model WorkOrderPart {
+  id             String    @id @default(uuid())
+  workOrderId    String
+  partId         String
+  quantityUsed   Int       @default(1)
+  unitCostAtTime Decimal?  @db.Decimal(10, 2)
+  createdAt      DateTime  @default(now())
+
+  workOrder WorkOrder @relation(fields: [workOrderId], references: [id], onDelete: Cascade)
+  part      Part      @relation(fields: [partId], references: [id], onDelete: Restrict)
+
+  @@unique([workOrderId, partId])
+  @@index([workOrderId])
+  @@index([partId])
+}
+
+model PaymentTransaction {
+  id                String          @id @default(uuid())
+  companyId         String
+  provider          BillingProvider
+  externalPaymentId String          @unique
+  plan              CompanyPlan
+  amount            Decimal         @db.Decimal(10, 2)
+  currency          String          @default("ARS")
+  status            String          // APPROVED, PENDING, REJECTED
+  payerEmail        String
+  createdAt         DateTime        @default(now())
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@index([companyId])
+  @@index([externalPaymentId])
+}
+
+model SecurityAuditLog {
+  id        String   @id @default(uuid())
+  companyId String?
+  userId    String?
+  action    String   // LOGIN_GOOGLE, LOGIN_FAILED, PAYWALL_UNLOCKED, USER_ROLE_CHANGED, USER_REVOKED
+  ipAddress String?
+  metadata  String?
+  createdAt DateTime @default(now())
+
+  @@index([companyId])
+  @@index([action])
+  @@index([createdAt])
+}

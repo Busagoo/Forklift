@@ -1,0 +1,55 @@
+# ==============================================================================
+# DOCKER-COMPOSE - ENTORNO DE PRODUCCIÓN FORKLIFT GMAO SAAS
+# Levanta la app Next.js y el motor de base de datos PostgreSQL con volúmenes persistentes
+# ==============================================================================
+
+version: '3.8'
+
+services:
+  # Servidor Web Next.js App
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: forklift_gmao_app
+    restart: always
+    ports:
+      - "3000:3000"
+    environment:
+      - NODE_ENV=production
+      - DATABASE_URL=postgresql://gmao_admin:GmaoSecurePass2026!@postgres:5432/forklift_gmao?schema=public
+      - NEXT_PUBLIC_APP_NAME=FORKLIFT GMAO & SEGURIDAD INDUSTRIAL
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - forklift_net
+
+  # Motor de Base de Datos PostgreSQL 16
+  postgres:
+    image: postgres:16-alpine
+    container_name: forklift_gmao_postgres
+    restart: always
+    environment:
+      POSTGRES_USER: gmao_admin
+      POSTGRES_PASSWORD: GmaoSecurePass2026!
+      POSTGRES_DB: forklift_gmao
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U gmao_admin -d forklift_gmao"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - forklift_net
+
+volumes:
+  postgres_data:
+    driver: local
+
+networks:
+  forklift_net:
+    driver: bridge

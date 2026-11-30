@@ -1,0 +1,65 @@
+# Dependencies
+/node_modules
+/.pnp
+.pnp.js
+
+# Next.js Build Outputs
+/.next/
+/out/
+/build
+/.open-next/
+/.wrangler/
+
+# Environment Files and Secrets (Keep secrets secure!)
+.env
+.env*
+.env*.local
+.env.backup*
+*.backup*
+.dev.vars*
+client_secret*.json
+seed_superadmin*.js
+*.pem
+*.key
+
+# Agent Tooling and Workflows
+.agents/
+.gemini/
+
+# Spreadsheets, Videos and Loose Media
+*.xls
+*.xlsx
+*.mp4
+*.mov
+*.avi
+
+# Root / Loose images (Only essential assets inside public/ are allowed)
+*.jpg
+*.jpeg
+*.png
+*.webp
+!public/*.png
+!public/*.jpg
+!public/*.jpeg
+!public/*.webp
+!public/*.svg
+!public/*.ico
+
+# Debug logs
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
+
+# OS / Editor Files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# TypeScript build info
+*.tsbuildinfo
+
+# Legacy archives
+wrangler.toml.old
+src/worker.ts.old
